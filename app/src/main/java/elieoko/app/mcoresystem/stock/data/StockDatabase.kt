@@ -19,9 +19,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StockOrganism::class,
         StockAccount::class,
         StockOrder::class,
-        StockOrderLine::class
+        StockOrderLine::class,
+        StockTombstone::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class StockDatabase : RoomDatabase() {
@@ -37,7 +38,7 @@ abstract class StockDatabase : RoomDatabase() {
                     context.applicationContext,
                     StockDatabase::class.java,
                     "StockLivreurDatabase.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
             }
         }
     }
@@ -86,5 +87,13 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL("ALTER TABLE `stock_order` ADD COLUMN `updated_at` TEXT NOT NULL DEFAULT ''")
         db.execSQL("ALTER TABLE `stock_order_line` ADD COLUMN `uuid` TEXT NOT NULL DEFAULT ''")
         db.execSQL("ALTER TABLE `stock_order_line` ADD COLUMN `updated_at` TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `stock_tombstone` (`uuid` TEXT NOT NULL, `kind` TEXT NOT NULL, `deleted_at` TEXT NOT NULL, PRIMARY KEY(`uuid`))"
+        )
     }
 }

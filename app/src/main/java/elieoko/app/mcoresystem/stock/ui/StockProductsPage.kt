@@ -106,7 +106,11 @@ fun StockProductsPage(viewModel: StockViewModel, onBack: () -> Unit) {
             showInitial = true,
             onDismiss = { creating = false },
             onSave = { name, unit, initial, price ->
-                viewModel.createProduct(name, unit, initial, price) { ok -> if (ok) creating = false }
+                val clean = StockRules.cleanName(name)
+                if (clean != null && !StockRules.nameTaken(products.map { it.name }, clean)) {
+                    creating = false
+                }
+                viewModel.createProduct(name, unit, initial, price)
             }
         )
     }

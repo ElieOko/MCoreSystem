@@ -166,10 +166,12 @@ fun OperationPage(
                             onStatusClick = { statusTarget = operation },
                             onEdit = { editTarget = operation.operation },
                             onDelete = {
-                                operation.operation?.let { viewModelGlobal?.room?.operation?.delete(it) }
-                                viewModelGlobal?.room?.operation?.getAllOperation(userId)
-                                viewModelGlobal?.requestSync()
-                                scope.launch { snackbarHost.showSnackbar(deletedMsg) }
+                                operation.operation?.let { op ->
+                                    viewModelGlobal?.room?.operation?.delete(op) {
+                                        viewModelGlobal?.requestSync()
+                                    }
+                                    scope.launch { snackbarHost.showSnackbar(deletedMsg) }
+                                }
                             }
                         )
                     }

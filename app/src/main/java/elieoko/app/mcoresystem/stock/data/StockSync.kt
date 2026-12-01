@@ -3,6 +3,7 @@ package elieoko.app.mcoresystem.stock.data
 import android.util.Log
 import elieoko.app.mcoresystem.data.remote.SupabaseProvider
 import elieoko.app.mcoresystem.domain.util.TimeUtil
+import elieoko.app.mcoresystem.stock.StockRules
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.serialization.EncodeDefault
@@ -23,6 +24,7 @@ class StockSync(private val database: StockDatabase) {
         val organism = dao.organismByUuid(organismUuid) ?: return null
         return try {
             stampMissing(organism.id)
+            pushDeletes()
             push(organism)
             pull(organism)
             null
@@ -96,6 +98,23 @@ class StockSync(private val database: StockDatabase) {
         }
     }
 
+    private suspend fun pushDeletes() {
+        val client = SupabaseProvider.client ?: return
+        dao.allTombstones().forEach { tomb ->
+            val table = when (tomb.kind) {
+                StockTombstone.PRODUCT -> PRODUCTS
+                StockTombstone.MOVEMENT -> MOVEMENTS
+                else -> null
+            } ?: return@forEach
+            try {
+                client.from(table).delete { filter { eq("uuid", tomb.uuid) } }
+                dao.deleteTombstone(tomb.uuid)
+            } catch (error: Exception) {
+                Log.w(TAG, "Suppression distante ${tomb.kind}/${tomb.uuid} impossible", error)
+            }
+        }
+    }
+
     private suspend fun push(organism: StockOrganism) {
         val client = SupabaseProvider.client ?: return
         val products = dao.productsOf(organism.id)
@@ -143,9 +162,14 @@ class StockSync(private val database: StockDatabase) {
         val remoteProducts = client.from(PRODUCTS).select(Columns.ALL) {
             filter { eq("organism_uuid", organism.uuid) }
         }.decodeList<RemoteStockProduct>()
+        val tombstones = dao.allTombstones().map { it.uuid }.toSet()
         remoteProducts.forEach { remote ->
+            if (remote.uuid in tombstones) return@forEach
             val local = dao.productByUuid(remote.uuid)
             if (local == null) {
+                val duplicateName = dao.productsOf(organism.id)
+                    .any { StockRules.namesMatch(it.name, remote.name) }
+                if (duplicateName) return@forEach
                 dao.insertProduct(remote.toLocal(organism.id))
             } else if (TimeUtil.isNewer(remote.updatedAt, local.updatedAt)) {
                 dao.updateProduct(
@@ -249,6 +273,7 @@ class StockSync(private val database: StockDatabase) {
             filter { eq("organism_uuid", organism.uuid) }
         }.decodeList<RemoteStockMovement>()
         remoteMoves.forEach { remote ->
+            if (remote.uuid in tombstones) return@forEach
             if (dao.movementByUuid(remote.uuid) != null) return@forEach
             val product = remote.productUuid?.let { products[it] } ?: return@forEach
             val livreur = remote.livreurUuid?.let { livreurs[it] }

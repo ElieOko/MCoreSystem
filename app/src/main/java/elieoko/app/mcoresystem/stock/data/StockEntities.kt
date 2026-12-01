@@ -208,3 +208,19 @@ data class DeliveryLine(
     val productId: Long,
     val quantity: Double
 )
+
+@Entity(tableName = "stock_tombstone")
+data class StockTombstone(
+    @PrimaryKey
+    @ColumnInfo(name = "uuid")
+    val uuid: String,
+    @ColumnInfo(name = "kind")
+    val kind: String,
+    @ColumnInfo(name = "deleted_at")
+    val deletedAt: String
+) {
+    companion object {
+        const val PRODUCT = "product"
+        const val MOVEMENT = "movement"
+    }
+}
