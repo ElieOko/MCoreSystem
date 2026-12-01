@@ -1,7 +1,9 @@
 package elieoko.app.mcoresystem.stock
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StockRulesTest {
@@ -58,6 +60,20 @@ class StockRulesTest {
         assertNull(StockRules.normalizeUsername("ab"))
         assertNull(StockRules.normalizeUsername("jean paul"))
         assertEquals("jean", StockRules.normalizeUsername(" jean "))
+    }
+
+    @Test
+    fun duplicateArticleNameIsDetectedInTheSameSpace() {
+        val existing = listOf("Pain", "Eau minérale")
+        assertTrue(StockRules.nameTaken(existing, "pain"))
+        assertTrue(StockRules.nameTaken(existing, "  EAU MINÉRALE "))
+        assertTrue(StockRules.namesMatch("Pain", " pain "))
+        assertFalse(StockRules.nameTaken(existing, "Riz"))
+        assertFalse(StockRules.nameTaken(existing, "   "))
+        assertEquals(
+            "Un article « Pain » existe déjà dans cet espace",
+            StockRules.duplicateArticleMessage("Pain")
+        )
     }
 
     @Test

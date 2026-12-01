@@ -128,6 +128,9 @@ class StockRepository(private val database: StockDatabase) {
             return StockResult.Error("Le montant ne peut pas être négatif")
         }
         return database.withTransaction {
+            if (articleNameTaken(organismId, cleanName)) {
+                return@withTransaction StockResult.Error(StockRules.duplicateArticleMessage(cleanName))
+            }
             val createdOn = now()
             val stamp = iso()
             val id = dao.insertProduct(
@@ -164,6 +167,9 @@ class StockRepository(private val database: StockDatabase) {
         val cleanUnit = StockRules.cleanName(unit) ?: "pièce"
         if (unitPrice < 0.0) return StockResult.Error("Le montant ne peut pas être négatif")
         val product = dao.getProduct(productId) ?: return StockResult.Error("Article introuvable")
+        if (articleNameTaken(product.organismId, cleanName, excludingId = productId)) {
+            return StockResult.Error(StockRules.duplicateArticleMessage(cleanName))
+        }
         dao.updateProduct(
             product.copy(name = cleanName, unit = cleanUnit, unitPrice = unitPrice, updatedAt = iso())
         )
@@ -179,7 +185,22 @@ class StockRepository(private val database: StockDatabase) {
             return StockResult.Error("Le dépôt contient encore ${StockRules.formatQty(product.centralQuantity)} ${product.unit}")
         }
         dao.deleteProduct(productId)
+        rememberDeleted(product.uuid, StockTombstone.PRODUCT)
         return StockResult.Ok
+    }
+
+    suspend fun deleteMovement(movementId: Long, organismId: Long): StockResult {
+        return database.withTransaction {
+            val movement = dao.getMovement(movementId)
+                ?: return@withTransaction StockResult.Error("Opération introuvable")
+            if (movement.organismId != organismId) {
+                return@withTransaction StockResult.Error("Cette opération n'appartient pas à votre organisation")
+            }
+            reverseMovement(movement)
+            dao.deleteMovement(movement.id)
+            rememberDeleted(movement.uuid, StockTombstone.MOVEMENT)
+            StockResult.Ok
+        }
     }
 
     suspend fun receiveStock(productId: Long, quantity: Double, note: String): StockResult {
@@ -556,6 +577,121 @@ class StockRepository(private val database: StockDatabase) {
             )
         )
         return StockResult.Ok
+    }
+
+    private suspend fun articleNameTaken(
+        organismId: Long,
+        name: String,
+        excludingId: Long? = null
+    ): Boolean {
+        return dao.productsOf(organismId).any { product ->
+            (excludingId == null || product.id != excludingId) && StockRules.namesMatch(product.name, name)
+        }
+    }
+
+    private suspend fun rememberDeleted(uuid: String, kind: String) {
+        if (uuid.isBlank()) return
+        dao.insertTombstone(StockTombstone(uuid = uuid, kind = kind, deletedAt = iso()))
+    }
+
+    private suspend fun reverseMovement(movement: StockMovement) {
+        val product = dao.getProduct(movement.productId)
+        val quantity = movement.quantity
+        when (MovementType.from(movement.type)) {
+            MovementType.ENTREE -> takeFromCentralBestEffort(product, quantity)
+            MovementType.RETRAIT -> adjustCentral(product, quantity)
+            MovementType.DOTATION -> {
+                val restored = movement.livreurId
+                    ?.let { takeFromMiniBestEffort(it, movement.productId, quantity) }
+                    ?: 0.0
+                adjustCentral(dao.getProduct(movement.productId), restored)
+            }
+            MovementType.RETOUR -> {
+                val taken = takeFromCentralBestEffort(product, quantity)
+                val current = dao.getProduct(movement.productId)
+                if (taken > StockRules.EPSILON && movement.livreurId != null && current != null) {
+                    addToMini(movement.livreurId, current, taken)
+                }
+            }
+            MovementType.SORTIE -> {
+                if (movement.livreurId != null && product != null) {
+                    addToMini(movement.livreurId, product, quantity)
+                }
+                restoreOrderDelivery(movement.orderId, movement.productId, quantity)
+            }
+        }
+    }
+
+    private suspend fun adjustCentral(product: StockProduct?, delta: Double) {
+        if (product == null || delta <= StockRules.EPSILON) return
+        dao.updateProduct(
+            product.copy(
+                centralQuantity = StockRules.add(product.centralQuantity, delta),
+                updatedAt = iso()
+            )
+        )
+    }
+
+    private suspend fun takeFromCentralBestEffort(product: StockProduct?, quantity: Double): Double {
+        if (product == null || quantity <= StockRules.EPSILON) return 0.0
+        val take = minOf(product.centralQuantity, quantity)
+        if (take <= StockRules.EPSILON) return 0.0
+        dao.updateProduct(
+            product.copy(
+                centralQuantity = StockRules.subtract(product.centralQuantity, take),
+                updatedAt = iso()
+            )
+        )
+        return take
+    }
+
+    private suspend fun addToMini(livreurId: Long, product: StockProduct, quantity: Double) {
+        val existing = dao.getMini(livreurId, product.id)
+        if (existing == null) {
+            dao.insertMini(
+                MiniStockLine(
+                    livreurId = livreurId,
+                    productId = product.id,
+                    quantity = quantity,
+                    organismId = product.organismId,
+                    uuid = UUID.randomUUID().toString(),
+                    updatedAt = iso()
+                )
+            )
+        } else {
+            dao.updateMini(
+                existing.copy(quantity = StockRules.add(existing.quantity, quantity), updatedAt = iso())
+            )
+        }
+    }
+
+    private suspend fun takeFromMiniBestEffort(livreurId: Long, productId: Long, quantity: Double): Double {
+        val line = dao.getMini(livreurId, productId) ?: return 0.0
+        val take = minOf(line.quantity, quantity)
+        if (take <= StockRules.EPSILON) return 0.0
+        val left = StockRules.subtract(line.quantity, take)
+        if (StockRules.isGone(left)) {
+            dao.deleteMini(line.id)
+        } else {
+            dao.updateMini(line.copy(quantity = left, updatedAt = iso()))
+        }
+        return take
+    }
+
+    private suspend fun restoreOrderDelivery(orderId: Long?, productId: Long, quantity: Double) {
+        if (orderId == null) return
+        val line = dao.getOrderLine(orderId, productId) ?: return
+        dao.updateOrderLine(
+            line.copy(
+                quantityDelivered = StockRules.subtract(line.quantityDelivered, quantity),
+                updatedAt = iso()
+            )
+        )
+        val order = dao.getOrder(orderId) ?: return
+        if (order.status == OrderStatus.ANNULEE.name) return
+        val refreshed = dao.linesForOrder(order.id)
+        val status = StockRules.nextOrderStatus(refreshed.map { it.quantityOrdered to it.quantityDelivered })
+        dao.updateOrder(order.copy(status = status, updatedAt = iso()))
     }
 
     private fun deliveryNote(order: StockOrder?, note: String): String {

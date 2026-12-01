@@ -19,6 +19,7 @@ import elieoko.app.mcoresystem.stock.data.StockOrder
 import elieoko.app.mcoresystem.stock.data.StockProduct
 import elieoko.app.mcoresystem.stock.data.StockRepository
 import elieoko.app.mcoresystem.stock.data.StockResult
+import elieoko.app.mcoresystem.stock.data.StockMovement
 import elieoko.app.mcoresystem.stock.data.StockSession
 import elieoko.app.mcoresystem.stock.data.StockSessionStore
 import elieoko.app.mcoresystem.stock.data.StockSync
@@ -185,6 +186,17 @@ class StockViewModel(application: Application) : AndroidViewModel(application) {
         onDone: (Boolean) -> Unit = {}
     ) {
         val organism = ownerOrganism() ?: run { onDone(false); return }
+        val cleanName = StockRules.cleanName(name)
+        if (cleanName == null) {
+            messages.tryEmit("Le nom de l'article est requis")
+            onDone(false)
+            return
+        }
+        if (StockRules.nameTaken(products.value.map { it.name }, cleanName)) {
+            messages.tryEmit(StockRules.duplicateArticleMessage(cleanName))
+            onDone(false)
+            return
+        }
         val quantity = if (initialQuantityRaw.isBlank()) 0.0 else StockRules.parseQuantity(initialQuantityRaw)
         if (initialQuantityRaw.isNotBlank() && quantity == null) {
             messages.tryEmit("Quantité initiale invalide")
@@ -216,6 +228,18 @@ class StockViewModel(application: Application) : AndroidViewModel(application) {
         val price = StockRules.parseAmount(priceRaw)
         if (price == null) {
             messages.tryEmit("Montant invalide")
+            onDone(false)
+            return
+        }
+        val cleanName = StockRules.cleanName(name)
+        if (cleanName == null) {
+            messages.tryEmit("Le nom de l'article est requis")
+            onDone(false)
+            return
+        }
+        val taken = products.value.any { it.id != product.id && StockRules.namesMatch(it.name, cleanName) }
+        if (taken) {
+            messages.tryEmit(StockRules.duplicateArticleMessage(cleanName))
             onDone(false)
             return
         }
@@ -443,6 +467,23 @@ class StockViewModel(application: Application) : AndroidViewModel(application) {
         launch("Commande annulée", onDone) { repository.cancelOrder(order.id, organism) }
     }
 
+    fun deleteMovement(movement: StockMovement, onDone: (Boolean) -> Unit = {}) {
+        val current = sessionState.value
+        if (current == null) {
+            messages.tryEmit("Organisation introuvable")
+            onDone(false)
+            return
+        }
+        if (current.isLivreur && movement.livreurId != current.livreurId) {
+            messages.tryEmit("Cette opération ne vous est pas autorisée")
+            onDone(false)
+            return
+        }
+        launch("Opération supprimée", onDone) {
+            repository.deleteMovement(movement.id, current.organismId)
+        }
+    }
+
     fun miniQuantity(livreurId: Long, productId: Long, lines: List<MiniStockLine> = miniStocks.value): Double {
         return lines.firstOrNull { it.livreurId == livreurId && it.productId == productId }?.quantity ?: 0.0
     }
@@ -570,8 +611,8 @@ class StockViewModel(application: Application) : AndroidViewModel(application) {
                 when (val result = block()) {
                     StockResult.Ok -> {
                         messages.emit(success)
-                        publishCloud()?.let { messages.emit("Enregistré ici. Cloud : $it") }
                         onDone(true)
+                        publishCloud()?.let { messages.emit("Enregistré ici. Cloud : $it") }
                     }
                     is StockResult.Error -> {
                         messages.emit(result.message)

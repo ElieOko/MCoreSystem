@@ -47,6 +47,17 @@ object StockRules {
         return name.takeIf { it.isNotEmpty() }
     }
 
+    fun namesMatch(left: String, right: String): Boolean =
+        left.trim().equals(right.trim(), ignoreCase = true)
+
+    fun nameTaken(existingNames: Iterable<String>, candidate: String): Boolean {
+        val clean = cleanName(candidate) ?: return false
+        return existingNames.any { namesMatch(it, clean) }
+    }
+
+    fun duplicateArticleMessage(name: String): String =
+        "Un article « $name » existe déjà dans cet espace"
+
     fun giveError(central: Double, requested: Double): String? {
         if (requested <= 0.0) return "La quantité doit être supérieure à zéro"
         if (central + EPSILON < requested) {

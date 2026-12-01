@@ -2,6 +2,7 @@ package elieoko.app.mcoresystem.stock.data
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,21 @@ interface StockDao {
 
     @Query("SELECT * FROM stock_movement WHERE organism_id = :organismId ORDER BY movement_id DESC")
     fun observeMovements(organismId: Long): Flow<List<StockMovement>>
+
+    @Query("SELECT * FROM stock_movement WHERE movement_id = :id")
+    suspend fun getMovement(id: Long): StockMovement?
+
+    @Query("DELETE FROM stock_movement WHERE movement_id = :id")
+    suspend fun deleteMovement(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTombstone(tombstone: StockTombstone)
+
+    @Query("SELECT * FROM stock_tombstone")
+    suspend fun allTombstones(): List<StockTombstone>
+
+    @Query("DELETE FROM stock_tombstone WHERE uuid = :uuid")
+    suspend fun deleteTombstone(uuid: String)
 
     @Query("SELECT * FROM stock_product WHERE product_id = :id")
     suspend fun getProduct(id: Long): StockProduct?

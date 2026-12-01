@@ -46,8 +46,9 @@ class OperationViewModel(private val repository: OperationRepository) : ViewMode
         repository.update(operation)
     }
 
-    fun delete(operation: OperationModel) = safeLaunch {
+    fun delete(operation: OperationModel, onDone: () -> Unit = {}) = safeLaunch {
         repository.delete(operation)
+        withContext(Dispatchers.Main.immediate) { onDone() }
     }
 
     fun updateStatus(operationId: Int, status: String) = safeLaunch {
