@@ -109,31 +109,43 @@ fun StockLivreursPage(
             phone = "",
             username = "",
             requirePassword = true,
+            existingUsernames = accounts.map { it.username },
             onDismiss = { creating = false },
             onSave = { name, phone, username, password ->
-                viewModel.createLivreur(name, phone, username, password) { ok -> if (ok) creating = false }
+                creating = false
+                viewModel.createLivreur(name, phone, username, password)
             }
         )
     }
     editing?.let { livreur ->
+        val currentLogin = accounts.firstOrNull { it.livreurId == livreur.id }?.username ?: ""
         LivreurFormDialog(
             title = "Modifier le livreur",
             name = livreur.name,
             phone = livreur.phone,
-            username = accounts.firstOrNull { it.livreurId == livreur.id }?.username ?: "",
+            username = currentLogin,
             requirePassword = false,
+            existingUsernames = accounts.map { it.username },
+            currentUsername = currentLogin,
             onDismiss = { editing = null },
             onSave = { name, phone, username, password ->
-                viewModel.renameLivreur(livreur, name, phone, username, password) { ok -> if (ok) editing = null }
+                editing = null
+                viewModel.renameLivreur(livreur, name, phone, username, password)
             }
         )
     }
     deleting?.let { livreur ->
+        val remaining = viewModel.livreurTotal(livreur.id, lines)
         ConfirmDialog(
             title = "Supprimer le livreur",
-            message = "« ${livreur.name} » sera retiré. La suppression est refusée s'il lui reste un mini-stock.",
+            message = if (StockRules.isGone(remaining)) {
+                "« ${livreur.name} » sera retiré de cet espace."
+            } else {
+                "« ${livreur.name} » a encore ${StockRules.formatQty(remaining)} unité(s) en mini-stock. Elles reviendront au dépôt, puis le livreur sera supprimé."
+            },
             onConfirm = {
-                viewModel.deleteLivreur(livreur) { ok -> if (ok) deleting = null }
+                deleting = null
+                viewModel.deleteLivreur(livreur)
             },
             onDismiss = { deleting = null }
         )
@@ -147,6 +159,8 @@ private fun LivreurFormDialog(
     phone: String,
     username: String,
     requirePassword: Boolean,
+    existingUsernames: List<String>,
+    currentUsername: String? = null,
     onDismiss: () -> Unit,
     onSave: (String, String, String, String) -> Unit
 ) {
@@ -154,20 +168,32 @@ private fun LivreurFormDialog(
     var phoneValue by remember { mutableStateOf(phone) }
     var usernameValue by remember { mutableStateOf(username) }
     var passwordValue by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
     FormDialog(
         title = title,
+        error = error,
         onDismiss = onDismiss,
-        onConfirm = { onSave(nameValue, phoneValue, usernameValue, passwordValue) }
+        onConfirm = {
+            val problem = StockRules.livreurFormError(
+                nameValue, usernameValue, passwordValue, requirePassword, existingUsernames, currentUsername
+            )
+            if (problem != null) {
+                error = problem
+            } else {
+                onSave(nameValue, phoneValue, usernameValue, passwordValue)
+            }
+        }
     ) {
-        LabeledField("Nom", nameValue, { nameValue = it })
+        LabeledField("Nom", nameValue, { nameValue = it; error = null }, isError = error != null)
         LabeledField("Téléphone", phoneValue, { phoneValue = it }, "Facultatif", androidx.compose.ui.text.input.KeyboardType.Phone)
-        LabeledField("Identifiant de connexion", usernameValue, { usernameValue = it })
+        LabeledField("Identifiant de connexion", usernameValue, { usernameValue = it; error = null }, isError = error != null)
         LabeledField(
             if (requirePassword) "Mot de passe" else "Nouveau mot de passe",
             passwordValue,
-            { passwordValue = it },
+            { passwordValue = it; error = null },
             if (requirePassword) "4 caractères minimum" else "Laisser vide pour conserver",
-            password = true
+            password = true,
+            isError = error != null
         )
     }
 }

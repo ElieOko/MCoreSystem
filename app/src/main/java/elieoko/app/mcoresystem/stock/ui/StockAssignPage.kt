@@ -49,6 +49,7 @@ fun StockAssignPage(
     var quantity by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
 
     val livreur = livreurs.firstOrNull { it.id == livreurId }
     val product = products.firstOrNull { it.id == productId }
@@ -127,7 +128,7 @@ fun StockAssignPage(
                             LabeledField(
                                 "Quantité à ajouter",
                                 quantity,
-                                { quantity = it },
+                                { quantity = it; error = null },
                                 "0",
                                 KeyboardType.Decimal
                             )
@@ -144,20 +145,35 @@ fun StockAssignPage(
                     }
                 }
             }
+            item { FormErrorBanner(error) }
             item {
                 Button(
                     onClick = {
-                        if (livreur == null || product == null || sending) return@Button
+                        if (livreur == null) {
+                            error = StockRules.invalidInfo("Choisissez un livreur.")
+                            return@Button
+                        }
+                        if (product == null) {
+                            error = StockRules.invalidInfo("Choisissez un article du dépôt.")
+                            return@Button
+                        }
+                        val problem = StockRules.quantityFormError(quantity, product.centralQuantity)
+                        if (problem != null) {
+                            error = problem
+                            return@Button
+                        }
+                        if (sending) return@Button
                         sending = true
                         viewModel.giveMiniStock(livreur.id, product.id, quantity, note) { ok ->
                             sending = false
                             if (ok) {
                                 quantity = ""
                                 note = ""
+                                error = null
                             }
                         }
                     },
-                    enabled = !sending && livreur != null && product != null && quantity.isNotBlank(),
+                    enabled = !sending,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AccentTeal)

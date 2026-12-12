@@ -46,6 +46,7 @@ fun StockDeliveryPage(viewModel: StockViewModel, livreurId: Long, onBack: () -> 
     var note by remember { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val quantities = remember { mutableStateMapOf<Long, String>() }
     val selected = openOrders.firstOrNull { it.id == orderId }
 
@@ -97,17 +98,38 @@ fun StockDeliveryPage(viewModel: StockViewModel, livreurId: Long, onBack: () -> 
                     LabeledField(
                         "Quantité sortie",
                         quantities[line.productId].orEmpty(),
-                        { quantities[line.productId] = it },
+                        { quantities[line.productId] = it; error = null },
                         "0",
                         KeyboardType.Decimal
                     )
                 }
             }
             item { LabeledField("Note", note, { note = it }, "Client, adresse…") }
+            item { FormErrorBanner(error) }
             item {
                 Button(
                     onClick = {
+                        if (held.isEmpty()) {
+                            error = StockRules.invalidInfo("Vous n'avez aucun article à sortir.")
+                            return@Button
+                        }
+                        val filled = held.map { it.productId to quantities[it.productId].orEmpty() }
+                            .filter { it.second.isNotBlank() }
+                        if (filled.isEmpty()) {
+                            error = StockRules.invalidInfo("Indiquez au moins une quantité à livrer.")
+                            return@Button
+                        }
+                        val invalid = filled.firstOrNull { (productId, raw) ->
+                            val available = held.first { it.productId == productId }.quantity
+                            StockRules.quantityFormError(raw, available, fromMini = true) != null
+                        }
+                        if (invalid != null) {
+                            val available = held.first { it.productId == invalid.first }.quantity
+                            error = StockRules.quantityFormError(invalid.second, available, fromMini = true)
+                            return@Button
+                        }
                         sending = true
+                        error = null
                         viewModel.deliver(
                             livreurId = livreurId,
                             quantities = held.map { it.productId to quantities[it.productId].orEmpty() },
@@ -118,7 +140,7 @@ fun StockDeliveryPage(viewModel: StockViewModel, livreurId: Long, onBack: () -> 
                             if (ok) onBack()
                         }
                     },
-                    enabled = !sending && held.isNotEmpty(),
+                    enabled = !sending,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = AccentTeal)
                 ) { Text("Enregistrer la sortie") }

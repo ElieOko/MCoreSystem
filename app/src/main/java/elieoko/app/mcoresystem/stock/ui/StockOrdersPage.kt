@@ -101,7 +101,10 @@ fun StockOrdersPage(viewModel: StockViewModel, onBack: () -> Unit) {
                 title = "Annuler la commande",
                 message = "« ${order.customerName} » sera annulée. Les sorties déjà enregistrées restent dans l'historique.",
                 confirmLabel = "Annuler la commande",
-                onConfirm = { viewModel.cancelOrder(order) { ok -> if (ok) cancelling = -1L } },
+                onConfirm = {
+                    cancelling = -1L
+                    viewModel.cancelOrder(order)
+                },
                 onDismiss = { cancelling = -1L }
             )
         }
@@ -121,19 +124,27 @@ private fun OrderEditor(viewModel: StockViewModel, onDismiss: () -> Unit) {
     var pickingProduct by remember { mutableStateOf(false) }
     val draft = remember { androidx.compose.runtime.mutableStateListOf<DeliveryLine>() }
 
+    var error by remember { mutableStateOf<String?>(null) }
     FormDialog(
         title = "Nouvelle commande",
+        error = error,
         onDismiss = onDismiss,
         onConfirm = {
-            viewModel.createOrder(
-                customer = customer,
-                livreurId = livreurId.takeIf { it > 0 },
-                note = note,
-                lines = draft.toList()
-            ) { ok -> if (ok) onDismiss() }
+            val problem = StockRules.orderFormError(customer, draft.size)
+            if (problem != null) {
+                error = problem
+            } else {
+                onDismiss()
+                viewModel.createOrder(
+                    customer = customer,
+                    livreurId = livreurId.takeIf { it > 0 },
+                    note = note,
+                    lines = draft.toList()
+                )
+            }
         }
     ) {
-        LabeledField("Client", customer, { customer = it })
+        LabeledField("Client", customer, { customer = it; error = null }, isError = error != null)
         TextButton(onClick = { pickingLivreur = true }) {
             val name = livreurs.firstOrNull { it.id == livreurId }?.name
             Text(name?.let { "Livreur : $it" } ?: "Assigner un livreur (facultatif)")
@@ -145,12 +156,16 @@ private fun OrderEditor(viewModel: StockViewModel, onDismiss: () -> Unit) {
         LabeledField(
             "Quantité commandée",
             quantity,
-            { quantity = it },
+            { quantity = it; error = null },
             keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
         )
         TextButton(onClick = {
+            val problem = StockRules.orderLineError(productId, quantity)
+            if (problem != null) {
+                error = problem
+                return@TextButton
+            }
             val parsed = StockRules.parseQuantity(quantity) ?: return@TextButton
-            if (productId <= 0) return@TextButton
             val index = draft.indexOfFirst { it.productId == productId }
             if (index >= 0) {
                 draft[index] = DeliveryLine(productId, draft[index].quantity + parsed)
@@ -158,6 +173,7 @@ private fun OrderEditor(viewModel: StockViewModel, onDismiss: () -> Unit) {
                 draft.add(DeliveryLine(productId, parsed))
             }
             quantity = ""
+            error = null
         }) { Text("Ajouter la ligne") }
         draft.forEach { line ->
             val name = products.firstOrNull { it.id == line.productId }?.name ?: "Article"

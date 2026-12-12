@@ -222,5 +222,6 @@ data class StockTombstone(
     companion object {
         const val PRODUCT = "product"
         const val MOVEMENT = "movement"
+        const val LIVREUR = "livreur"
     }
 }

@@ -71,9 +71,51 @@ class StockRulesTest {
         assertFalse(StockRules.nameTaken(existing, "Riz"))
         assertFalse(StockRules.nameTaken(existing, "   "))
         assertEquals(
-            "Un article « Pain » existe déjà dans cet espace",
+            "Cet article « Pain » existe déjà dans cet espace.",
             StockRules.duplicateArticleMessage("Pain")
         )
+    }
+
+    @Test
+    fun articleFormExplainsDuplicateAndInvalidValues() {
+        val existing = listOf("Pain")
+        assertTrue(
+            StockRules.articleFormError("", "1", "10", existing, true)!!
+                .contains("Cette information n'est pas correcte")
+        )
+        assertEquals(
+            "Cet article « Pain » existe déjà dans cet espace.",
+            StockRules.articleFormError("pain", "1", "10", existing, true)
+        )
+        assertTrue(
+            StockRules.articleFormError("Riz", "abc", "10", existing, true)!!
+                .contains("quantité initiale")
+        )
+        assertNull(StockRules.articleFormError("Riz", "0", "10", existing, true))
+        assertNull(StockRules.articleFormError("Riz", "", "10", existing, true))
+    }
+
+    @Test
+    fun initialQuantityAllowsZero() {
+        assertEquals(0.0, StockRules.parseInitialQuantity("")!!, 0.0)
+        assertEquals(0.0, StockRules.parseInitialQuantity("0")!!, 0.0)
+        assertEquals(4.5, StockRules.parseInitialQuantity("4,5")!!, 0.0001)
+        assertNull(StockRules.parseInitialQuantity("-1"))
+    }
+
+    @Test
+    fun livreurFormExplainsTakenLogin() {
+        val error = StockRules.livreurFormError("Jean", "mars", "secret", true, listOf("mars"))
+        assertEquals("Cet identifiant « mars » existe déjà dans cet espace.", error)
+        assertNull(StockRules.livreurFormError("Jean", "mars", "secret", true, listOf("mars"), "mars"))
+        assertTrue(StockRules.livreurFormError("", "mars", "secret", true, emptyList())!!.contains("Cette information n'est pas correcte"))
+    }
+
+    @Test
+    fun productWithZeroQuantityCanBeDeleted() {
+        assertNull(StockRules.productDeleteError("Pain", 0.0, 0.0, "pièce"))
+        assertTrue(StockRules.productDeleteError("Pain", 2.0, 0.0, "pièce")!!.contains("dépôt contient encore"))
+        assertTrue(StockRules.productDeleteError("Pain", 0.0, 1.0, "pièce")!!.contains("chez les livreurs"))
     }
 
     @Test
