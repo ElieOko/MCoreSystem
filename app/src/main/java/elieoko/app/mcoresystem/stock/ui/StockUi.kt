@@ -168,7 +168,8 @@ fun LabeledField(
     onValueChange: (String) -> Unit,
     placeholder: String = "",
     keyboardType: KeyboardType = KeyboardType.Text,
-    password: Boolean = false
+    password: Boolean = false,
+    isError: Boolean = false
 ) {
     OutlinedTextField(
         value = value,
@@ -176,6 +177,7 @@ fun LabeledField(
         label = { Text(label) },
         placeholder = { Text(placeholder) },
         singleLine = true,
+        isError = isError,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
@@ -184,10 +186,26 @@ fun LabeledField(
 }
 
 @Composable
+fun FormErrorBanner(message: String?) {
+    if (message.isNullOrBlank()) return
+    Text(
+        text = message,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .padding(12.dp)
+    )
+}
+
+@Composable
 fun FormDialog(
     title: String,
     onDismiss: () -> Unit,
     confirmLabel: String = "Enregistrer",
+    error: String? = null,
     onConfirm: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -214,6 +232,7 @@ fun FormDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    FormErrorBanner(error)
                     content()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -233,13 +252,19 @@ fun ConfirmDialog(
     title: String,
     message: String,
     confirmLabel: String = "Supprimer",
+    error: String? = null,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(message) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(message)
+                FormErrorBanner(error)
+            }
+        },
         confirmButton = { TextButton(onClick = onConfirm) { Text(confirmLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
     )
@@ -252,6 +277,7 @@ fun QuantityDialog(
     confirmLabel: String,
     quantity: String,
     note: String,
+    error: String? = null,
     onQuantity: (String) -> Unit,
     onNote: (String) -> Unit,
     onConfirm: () -> Unit,
@@ -261,10 +287,11 @@ fun QuantityDialog(
         title = title,
         onDismiss = onDismiss,
         confirmLabel = confirmLabel,
+        error = error,
         onConfirm = onConfirm
     ) {
         Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LabeledField("Quantité", quantity, onQuantity, "0", KeyboardType.Decimal)
+        LabeledField("Quantité", quantity, onQuantity, "0", KeyboardType.Decimal, isError = error != null)
         LabeledField("Note", note, onNote, "Facultatif")
     }
 }

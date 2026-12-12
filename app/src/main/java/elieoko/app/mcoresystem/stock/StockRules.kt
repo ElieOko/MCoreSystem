@@ -28,6 +28,93 @@ object StockRules {
         return value
     }
 
+    /** Quantité de stock initial : vide ou 0 sont acceptés. */
+    fun parseInitialQuantity(raw: String): Double? {
+        if (raw.isBlank()) return 0.0
+        val normalized = raw.trim().replace(',', '.').replace(" ", "")
+        val value = normalized.toDoubleOrNull() ?: return null
+        if (value < 0.0 || value.isNaN() || value.isInfinite()) return null
+        return value
+    }
+
+    fun invalidInfo(detail: String): String =
+        "Cette information n'est pas correcte. $detail"
+
+    fun articleFormError(
+        name: String,
+        initialQuantityRaw: String,
+        priceRaw: String,
+        existingNames: Iterable<String>,
+        checkInitial: Boolean
+    ): String? {
+        val clean = cleanName(name) ?: return invalidInfo("Le nom de l'article est obligatoire.")
+        if (nameTaken(existingNames, clean)) return duplicateArticleMessage(clean)
+        if (checkInitial && parseInitialQuantity(initialQuantityRaw) == null) {
+            return invalidInfo("La quantité initiale doit être un nombre positif ou zéro.")
+        }
+        if (parseAmount(priceRaw) == null) {
+            return invalidInfo("Le prix unitaire doit être un nombre positif ou zéro.")
+        }
+        return null
+    }
+
+    fun livreurFormError(
+        name: String,
+        username: String,
+        password: String,
+        requirePassword: Boolean,
+        existingUsernames: Iterable<String>,
+        currentUsername: String? = null
+    ): String? {
+        if (cleanName(name) == null) return invalidInfo("Le nom du livreur est obligatoire.")
+        val login = normalizeUsername(username)
+            ?: return invalidInfo("L'identifiant doit contenir au moins 3 caractères, sans espace.")
+        val taken = existingUsernames.any { existing ->
+            existing.equals(login, ignoreCase = true) &&
+                (currentUsername == null || !existing.equals(currentUsername.trim(), ignoreCase = true))
+        }
+        if (taken) return "Cet identifiant « $login » existe déjà dans cet espace."
+        if (requirePassword || password.isNotBlank()) {
+            passwordError(password)?.let { return invalidInfo(it) }
+        }
+        return null
+    }
+
+    fun quantityFormError(raw: String, available: Double? = null, fromMini: Boolean = false): String? {
+        val quantity = parseQuantity(raw)
+            ?: return invalidInfo("Indiquez une quantité supérieure à zéro.")
+        if (available != null) {
+            val stockError = if (fromMini) takeFromMiniError(available, quantity) else giveError(available, quantity)
+            stockError?.let { return it }
+        }
+        return null
+    }
+
+    fun orderFormError(customer: String, lineCount: Int): String? {
+        if (cleanName(customer) == null) return invalidInfo("Le nom du client est obligatoire.")
+        if (lineCount <= 0) return invalidInfo("Ajoutez au moins un article à la commande.")
+        return null
+    }
+
+    fun orderLineError(productId: Long, quantityRaw: String): String? {
+        if (productId <= 0L) return invalidInfo("Choisissez d'abord un article.")
+        if (parseQuantity(quantityRaw) == null) {
+            return invalidInfo("La quantité commandée doit être supérieure à zéro.")
+        }
+        return null
+    }
+
+    fun productDeleteError(name: String, depot: Double, withLivreurs: Double, unit: String): String? {
+        val unitLabel = unit.trim()
+        if (!isGone(withLivreurs)) {
+            return "Impossible de supprimer « $name » : ${formatQty(withLivreurs)} $unitLabel restent chez les livreurs. Ramenez d'abord le mini-stock."
+        }
+        if (!isGone(depot)) {
+            return "Impossible de supprimer « $name » : le dépôt contient encore ${formatQty(depot)} $unitLabel. Faites un retrait pour mettre la quantité à zéro, puis supprimez."
+        }
+        return null
+    }
+
     fun formatAmount(value: Double): String {
         val rounded = round(value * 100.0) / 100.0
         return String.format(Locale.FRANCE, "%.2f", rounded)
@@ -56,7 +143,7 @@ object StockRules {
     }
 
     fun duplicateArticleMessage(name: String): String =
-        "Un article « $name » existe déjà dans cet espace"
+        "Cet article « $name » existe déjà dans cet espace."
 
     fun giveError(central: Double, requested: Double): String? {
         if (requested <= 0.0) return "La quantité doit être supérieure à zéro"

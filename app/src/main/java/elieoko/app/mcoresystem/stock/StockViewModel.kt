@@ -197,9 +197,9 @@ class StockViewModel(application: Application) : AndroidViewModel(application) {
             onDone(false)
             return
         }
-        val quantity = if (initialQuantityRaw.isBlank()) 0.0 else StockRules.parseQuantity(initialQuantityRaw)
-        if (initialQuantityRaw.isNotBlank() && quantity == null) {
-            messages.tryEmit("Quantité initiale invalide")
+        val quantity = StockRules.parseInitialQuantity(initialQuantityRaw)
+        if (quantity == null) {
+            messages.tryEmit(StockRules.invalidInfo("La quantité initiale doit être un nombre positif ou zéro."))
             onDone(false)
             return
         }
@@ -210,7 +210,7 @@ class StockViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         launch("Article enregistré", onDone) {
-            repository.createProduct(organism, name, unit, quantity ?: 0.0, price)
+            repository.createProduct(organism, name, unit, quantity, price)
         }
     }
 
@@ -290,14 +290,15 @@ class StockViewModel(application: Application) : AndroidViewModel(application) {
         onDone: (Boolean) -> Unit = {}
     ) {
         val organism = ownerOrganism() ?: run { onDone(false); return }
-        val login = StockRules.normalizeUsername(username)
-        if (login == null) {
-            messages.tryEmit("Identifiant invalide : 3 caractères minimum, sans espace")
+        val logins = accounts.value.map { it.username }
+        StockRules.livreurFormError(name, username, password, true, logins)?.let {
+            messages.tryEmit(it)
             onDone(false)
             return
         }
-        StockRules.passwordError(password)?.let {
-            messages.tryEmit(it)
+        val login = StockRules.normalizeUsername(username)
+        if (login == null) {
+            messages.tryEmit(StockRules.invalidInfo("L'identifiant doit contenir au moins 3 caractères, sans espace."))
             onDone(false)
             return
         }

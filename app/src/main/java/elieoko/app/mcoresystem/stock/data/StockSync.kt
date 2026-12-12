@@ -104,6 +104,7 @@ class StockSync(private val database: StockDatabase) {
             val table = when (tomb.kind) {
                 StockTombstone.PRODUCT -> PRODUCTS
                 StockTombstone.MOVEMENT -> MOVEMENTS
+                StockTombstone.LIVREUR -> LIVREURS
                 else -> null
             } ?: return@forEach
             try {
@@ -188,6 +189,7 @@ class StockSync(private val database: StockDatabase) {
             filter { eq("organism_uuid", organism.uuid) }
         }.decodeList<RemoteStockLivreur>()
         remoteLivreurs.forEach { remote ->
+            if (remote.uuid in tombstones) return@forEach
             val local = dao.livreurByUuid(remote.uuid)
             if (local == null) {
                 dao.insertLivreur(remote.toLocal(organism.id))

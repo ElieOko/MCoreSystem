@@ -177,13 +177,10 @@ class StockRepository(private val database: StockDatabase) {
     }
 
     suspend fun deleteProduct(productId: Long): StockResult {
-        if (dao.miniTotalForProduct(productId) > StockRules.EPSILON) {
-            return StockResult.Error("Cet article est encore dans le mini-stock d'un livreur")
-        }
         val product = dao.getProduct(productId) ?: return StockResult.Error("Article introuvable")
-        if (product.centralQuantity > StockRules.EPSILON) {
-            return StockResult.Error("Le dépôt contient encore ${StockRules.formatQty(product.centralQuantity)} ${product.unit}")
-        }
+        val withLivreurs = dao.miniTotalForProduct(productId)
+        StockRules.productDeleteError(product.name, product.centralQuantity, withLivreurs, product.unit)
+            ?.let { return StockResult.Error(it) }
         dao.deleteProduct(productId)
         rememberDeleted(product.uuid, StockTombstone.PRODUCT)
         return StockResult.Ok
@@ -310,13 +307,53 @@ class StockRepository(private val database: StockDatabase) {
     }
 
     suspend fun deleteLivreur(livreurId: Long): StockResult {
-        if (dao.miniTotalForLivreur(livreurId) > StockRules.EPSILON) {
-            return StockResult.Error("Ce livreur a encore un mini-stock. Faites un retour ou une sortie d'abord")
+        return database.withTransaction {
+            val livreur = dao.getLivreur(livreurId) ?: return@withTransaction StockResult.Error("Livreur introuvable")
+            val held = dao.minisOf(livreur.organismId).filter {
+                it.livreurId == livreurId && !StockRules.isGone(it.quantity)
+            }
+            for (line in held) {
+                val product = dao.getProduct(line.productId) ?: continue
+                dao.updateProduct(
+                    product.copy(
+                        centralQuantity = StockRules.add(product.centralQuantity, line.quantity),
+                        updatedAt = iso()
+                    )
+                )
+                dao.insertMovement(
+                    movement(
+                        type = MovementType.RETOUR,
+                        productId = product.id,
+                        productName = product.name,
+                        livreurId = livreur.id,
+                        livreurName = livreur.name,
+                        quantity = line.quantity,
+                        note = "Retour automatique à la suppression du livreur",
+                        organismId = product.organismId
+                    )
+                )
+            }
+            dao.ordersOf(livreur.organismId)
+                .filter {
+                    it.livreurId == livreurId &&
+                        it.status != OrderStatus.LIVREE.name &&
+                        it.status != OrderStatus.ANNULEE.name
+                }
+                .forEach { order ->
+                    dao.updateOrder(
+                        order.copy(
+                            livreurId = null,
+                            status = OrderStatus.BROUILLON.name,
+                            updatedAt = iso()
+                        )
+                    )
+                }
+            dao.deleteAccountForLivreur(livreurId)
+            dao.deleteMiniForLivreur(livreurId)
+            dao.deleteLivreur(livreurId)
+            rememberDeleted(livreur.uuid, StockTombstone.LIVREUR)
+            StockResult.Ok
         }
-        dao.deleteAccountForLivreur(livreurId)
-        dao.deleteMiniForLivreur(livreurId)
-        dao.deleteLivreur(livreurId)
-        return StockResult.Ok
     }
 
     suspend fun giveMiniStock(livreurId: Long, productId: Long, quantity: Double, note: String): StockResult {

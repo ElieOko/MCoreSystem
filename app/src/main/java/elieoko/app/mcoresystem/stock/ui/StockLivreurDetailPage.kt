@@ -117,6 +117,7 @@ fun StockLivreurDetailPage(
         var note by remember(product.id, action) { mutableStateOf("") }
         val available = viewModel.miniQuantity(livreurId, product.id, lines)
         val isReturn = action == MiniAction.RETOUR
+        var error by remember(product.id, action) { mutableStateOf<String?>(null) }
         QuantityDialog(
             title = if (isReturn) "Retour au dépôt" else "Sortie du mini-stock",
             hint = if (isReturn) {
@@ -127,12 +128,18 @@ fun StockLivreurDetailPage(
             confirmLabel = if (isReturn) "Retourner" else "Enregistrer la sortie",
             quantity = quantity,
             note = note,
-            onQuantity = { quantity = it },
+            error = error,
+            onQuantity = { quantity = it; error = null },
             onNote = { note = it },
             onConfirm = {
-                val done: (Boolean) -> Unit = { ok -> if (ok) pending = null }
-                if (isReturn) viewModel.returnMiniStock(livreurId, product.id, quantity, note, done)
-                else viewModel.recordSortie(livreurId, product.id, quantity, note, done)
+                val problem = StockRules.quantityFormError(quantity, available, fromMini = true)
+                if (problem != null) {
+                    error = problem
+                } else {
+                    pending = null
+                    if (isReturn) viewModel.returnMiniStock(livreurId, product.id, quantity, note)
+                    else viewModel.recordSortie(livreurId, product.id, quantity, note)
+                }
             },
             onDismiss = { pending = null }
         )

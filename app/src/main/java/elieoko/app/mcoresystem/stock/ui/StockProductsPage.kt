@@ -104,12 +104,10 @@ fun StockProductsPage(viewModel: StockViewModel, onBack: () -> Unit) {
             name = "",
             unit = "pièce",
             showInitial = true,
+            existingNames = products.map { it.name },
             onDismiss = { creating = false },
             onSave = { name, unit, initial, price ->
-                val clean = StockRules.cleanName(name)
-                if (clean != null && !StockRules.nameTaken(products.map { it.name }, clean)) {
-                    creating = false
-                }
+                creating = false
                 viewModel.createProduct(name, unit, initial, price)
             }
         )
@@ -121,52 +119,61 @@ fun StockProductsPage(viewModel: StockViewModel, onBack: () -> Unit) {
             unit = product.unit,
             price = StockRules.formatAmount(product.unitPrice),
             showInitial = false,
+            existingNames = products.filter { it.id != product.id }.map { it.name },
             onDismiss = { editing = null },
             onSave = { name, unit, _, price ->
-                viewModel.renameProduct(product, name, unit, price) { ok -> if (ok) editing = null }
+                editing = null
+                viewModel.renameProduct(product, name, unit, price)
             }
         )
     }
     receiving?.let { product ->
-        var quantity by remember(product.id) { mutableStateOf("") }
-        var note by remember(product.id) { mutableStateOf("") }
-        QuantityDialog(
+        QuantityActionDialog(
             title = "Entrée dépôt",
             hint = "${product.name} — dépôt actuel : ${StockRules.formatQty(product.centralQuantity)} ${product.unit}",
             confirmLabel = "Enregistrer",
-            quantity = quantity,
-            note = note,
-            onQuantity = { quantity = it },
-            onNote = { note = it },
-            onConfirm = {
-                viewModel.receiveStock(product, quantity, note) { ok -> if (ok) receiving = null }
+            available = null,
+            onConfirmValid = { quantity, note ->
+                receiving = null
+                viewModel.receiveStock(product, quantity, note)
             },
             onDismiss = { receiving = null }
         )
     }
     withdrawing?.let { product ->
-        var quantity by remember(product.id) { mutableStateOf("") }
-        var note by remember(product.id) { mutableStateOf("") }
-        QuantityDialog(
+        QuantityActionDialog(
             title = "Retrait dépôt",
             hint = "${product.name} — dépôt actuel : ${StockRules.formatQty(product.centralQuantity)} ${product.unit}. Le retrait ne touche pas les mini-stocks.",
             confirmLabel = "Retirer",
-            quantity = quantity,
-            note = note,
-            onQuantity = { quantity = it },
-            onNote = { note = it },
-            onConfirm = {
-                viewModel.withdrawStock(product, quantity, note) { ok -> if (ok) withdrawing = null }
+            available = product.centralQuantity,
+            onConfirmValid = { quantity, note ->
+                withdrawing = null
+                viewModel.withdrawStock(product, quantity, note)
             },
             onDismiss = { withdrawing = null }
         )
     }
     deleting?.let { product ->
+        val distributed = viewModel.distributedQuantity(product.id, lines)
+        var deleteError by remember(product.id) { mutableStateOf<String?>(null) }
         ConfirmDialog(
             title = "Supprimer l'article",
-            message = "« ${product.name} » sera retiré. La suppression est refusée s'il reste du stock au dépôt ou chez un livreur.",
+            message = if (StockRules.isGone(product.centralQuantity) && StockRules.isGone(distributed)) {
+                "« ${product.name} » n'a plus de quantité. Il sera retiré de cet espace."
+            } else {
+                "« ${product.name} » ne peut être supprimé que lorsque la quantité au dépôt et chez les livreurs est à zéro."
+            },
+            error = deleteError,
             onConfirm = {
-                viewModel.deleteProduct(product) { ok -> if (ok) deleting = null }
+                val problem = StockRules.productDeleteError(
+                    product.name, product.centralQuantity, distributed, product.unit
+                )
+                if (problem != null) {
+                    deleteError = problem
+                } else {
+                    deleting = null
+                    viewModel.deleteProduct(product)
+                }
             },
             onDismiss = { deleting = null }
         )
@@ -180,6 +187,7 @@ private fun ProductFormDialog(
     unit: String,
     price: String = "",
     showInitial: Boolean,
+    existingNames: List<String>,
     onDismiss: () -> Unit,
     onSave: (String, String, String, String) -> Unit
 ) {
@@ -187,16 +195,60 @@ private fun ProductFormDialog(
     var unitValue by remember { mutableStateOf(unit) }
     var priceValue by remember { mutableStateOf(price) }
     var initial by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
     FormDialog(
         title = title,
+        error = error,
         onDismiss = onDismiss,
-        onConfirm = { onSave(nameValue, unitValue, initial, priceValue) }
+        onConfirm = {
+            val problem = StockRules.articleFormError(
+                nameValue, initial, priceValue, existingNames, showInitial
+            )
+            if (problem != null) {
+                error = problem
+            } else {
+                onSave(nameValue, unitValue, initial, priceValue)
+            }
+        }
     ) {
-        LabeledField("Nom", nameValue, { nameValue = it }, "Ex. Pain, Eau")
-        LabeledField("Unité", unitValue, { unitValue = it }, "pièce, carton, kg")
-        LabeledField("Prix unitaire", priceValue, { priceValue = it }, "0", KeyboardType.Decimal)
+        LabeledField("Nom", nameValue, { nameValue = it; error = null }, "Ex. Pain, Eau", isError = error != null)
+        LabeledField("Unité", unitValue, { unitValue = it; error = null }, "pièce, carton, kg")
+        LabeledField("Prix unitaire", priceValue, { priceValue = it; error = null }, "0", KeyboardType.Decimal)
         if (showInitial) {
-            LabeledField("Quantité initiale au dépôt", initial, { initial = it }, "0", KeyboardType.Decimal)
+            LabeledField("Quantité initiale au dépôt", initial, { initial = it; error = null }, "0", KeyboardType.Decimal)
         }
     }
+}
+
+@Composable
+private fun QuantityActionDialog(
+    title: String,
+    hint: String,
+    confirmLabel: String,
+    available: Double?,
+    onConfirmValid: (String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var quantity by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    QuantityDialog(
+        title = title,
+        hint = hint,
+        confirmLabel = confirmLabel,
+        quantity = quantity,
+        note = note,
+        error = error,
+        onQuantity = { quantity = it; error = null },
+        onNote = { note = it },
+        onConfirm = {
+            val problem = StockRules.quantityFormError(quantity, available)
+            if (problem != null) {
+                error = problem
+            } else {
+                onConfirmValid(quantity, note)
+            }
+        },
+        onDismiss = onDismiss
+    )
 }
